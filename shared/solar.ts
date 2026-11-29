@@ -23,7 +23,7 @@ export const defaultSolarCatalog:SolarCatalog={
  tubular:[{...item('solar-tubular','12 V 200 Ah tubular battery allowance'),kwh:2.4,maxAmps:20,maxSurgeAmps:100}],
  panel:{...item('solar-panel','550 W solar panel allowance','panel'),watts:550},
  panel625:{...item('solar-panel-625','625 W solar panel allowance','panel'),watts:625,verified:false},
- accessories:[item('solar-rail','Mount rail, 2.4 m allowance'),item('solar-clamp','Panel mounting clamp'),item('solar-pv-cable','PV cable allowance','metre'),item('solar-battery-cable','Battery cable allowance','metre'),item('solar-ac-cable','AC cable allowance','metre'),item('solar-dc-protection','PV DC isolation, breakers, fuses and surge protection allowance','set'),item('solar-battery-protection','Battery DC fuse, isolator and protection allowance','set'),item('solar-ac-protection','AC protection and changeover allowance','set'),item('solar-earth','Earthing and bonding allowance','set'),item('solar-connectors','PV connector and termination allowance','set'),item('solar-labour','Installation, testing and commissioning allowance','service')],
+ accessories:[item('solar-combiner-8way','8-way solar combiner box allowance'),item('solar-dc-fuse','PV DC fuse and holder allowance'),item('solar-rail','Mount rail, 2.4 m allowance'),item('solar-clamp','Panel mounting clamp'),item('solar-pv-cable','PV cable allowance','metre'),item('solar-battery-cable','Battery cable allowance','metre'),item('solar-ac-cable','AC cable allowance','metre'),item('solar-dc-protection','PV DC isolation, breakers, fuses and surge protection allowance','set'),item('solar-battery-protection','Battery DC fuse, isolator and protection allowance','set'),item('solar-ac-protection','AC protection and changeover allowance','set'),item('solar-earth','Earthing and bonding allowance','set'),item('solar-connectors','PV connector and termination allowance','set'),item('solar-labour','Installation, testing and commissioning allowance','service')],
 };
 
 export function validateSolarCatalog(value:unknown):SolarCatalog{
@@ -32,6 +32,10 @@ export function validateSolarCatalog(value:unknown):SolarCatalog{
  c.lithiumRoundTrip??=.92;
  c.tubularRoundTrip??=.8;
  c.panel625??=structuredClone(defaultSolarCatalog.panel625!);
+ // Upgrade existing catalogs without replacing their configured prices.
+ if(Array.isArray(c.accessories))for(const id of ['solar-combiner-8way','solar-dc-fuse']){
+  if(!c.accessories.some(part=>part?.id===id))c.accessories.push(structuredClone(defaultSolarCatalog.accessories.find(part=>part.id===id)!));
+ }
  const number=(value:unknown,min:number,max:number)=>typeof value==='number'&&Number.isFinite(value)&&value>=min&&value<=max;
  if(!c||!number(c.headroom,20,100)||!number(c.sunHours,1,8)||!number(c.yieldFactor,.4,.95)||!number(c.inverterEfficiency,.6,.99)||!number(c.lithiumDod,.1,.95)||!number(c.tubularDod,.1,.6))throw Error('Check solar design assumptions. Headroom must be at least 20%.');
  if(!number(c.lithiumRoundTrip,.5,1)||!number(c.tubularRoundTrip,.4,1))throw Error('Check battery round-trip energy efficiency.');
@@ -150,7 +154,7 @@ export function sizeSolar(answers:Record<string,string>,catalog:SolarCatalog){
  // Solar serves daytime demand directly and recharges the overnight battery reserve.
  const pvRun=read('pvRun',200)||20, batteryRun=read('batteryRun',20)||2, acRun=read('acRun',200)||15;
  const quantities:Record<string,number>={
-  'solar-rail':panelCount*2,'solar-clamp':panelCount*4,
+  'solar-combiner-8way':1,'solar-dc-fuse':1,'solar-rail':panelCount*2,'solar-clamp':panelCount*4,
   'solar-pv-cable':Math.ceil(2*pvRun*1.2),'solar-battery-cable':Math.ceil(2*batteryRun*strings*1.2),
   'solar-ac-cable':Math.ceil(acRun*1.2),'solar-dc-protection':1,'solar-battery-protection':strings,
   'solar-ac-protection':1,'solar-earth':1,'solar-connectors':panelCount,'solar-labour':1,
@@ -168,6 +172,6 @@ export function sizeSolar(answers:Record<string,string>,catalog:SolarCatalog){
  }
  reviewReasons.push('PV series/parallel layout, cold Voc, hot Vmp, input current, charging current, cable sizing and mounting are subject to installation design.');
  const energyNote=offGrid?`Off-grid batteries cover ${nightWatts} W for ${duration} night hours (${(nightWh/1000).toFixed(2)} kWh before allowance). Solar serves ${(daytimeWh/1000).toFixed(2)} kWh of daytime loads and recharges the night reserve.`:`Backup reserve recovery is designed over ${rechargeDays} solar day(s). Stored energy already in the daily usage is counted once.`;
- const calculation:Calculation={lines,subtotal:Math.round(lines.reduce((sum,line)=>sum+(line.total??0),0)*100)/100,hasUnpriced:lines.some(line=>line.unitPrice===null),note:`Budget sizing with ${headroom*100}% explicit load allowance. ${c.sunHours} peak sun hours/day; ${c.yieldFactor*100}% DC PV derate; ${c.inverterEfficiency*100}% inverter efficiency; ${roundTrip*100}% battery round-trip efficiency. Battery usable depth: ${(tubular?c.tubularDod:c.lithiumDod)*100}%. Each loss factor is applied once. Required PV: ${(pvEnergyWh/c.sunHours/c.yieldFactor/1000).toFixed(2)} kWp before whole-panel rounding. ${energyNote} Generic equipment, rail, cable, protection and labour entries are budget allowances. ${reviewReasons.join(' ')} Taxes and site work are confirmed in the quotation.`};
+ const calculation:Calculation={lines,subtotal:Math.round(lines.reduce((sum,line)=>sum+(line.total??0),0)*100)/100,hasUnpriced:lines.some(line=>line.unitPrice===null),note:`Budget sizing with ${headroom*100}% explicit load allowance. ${c.sunHours} peak sun hours/day; ${c.yieldFactor*100}% DC PV derate; ${c.inverterEfficiency*100}% inverter efficiency; ${roundTrip*100}% battery round-trip efficiency. Battery usable depth: ${(tubular?c.tubularDod:c.lithiumDod)*100}%. Each loss factor is applied once. Required PV: ${(pvEnergyWh/c.sunHours/c.yieldFactor/1000).toFixed(2)} kWp before whole-panel rounding. ${energyNote} Generic equipment, rail, cable, protection and labour entries are budget allowances. Combiner boxes and PV DC fuse quantities are provisional: confirm against the final string design, equipment ratings and included components; avoid charging twice for components included in protection sets. ${reviewReasons.join(' ')} Taxes and site work are confirmed in the quotation.`};
  return {ready:true as const,runningWatts,designWatts,requiredSurge,dailyKwh:dailyWh/1000,daytimeKwh:daytimeWh/1000,nightKwh:nightWh/1000,nightWatts,headroom:headroom*100,inverter,battery,batteryCount,strings,nominalBatteryKwh,requiredBatteryKwh:nominalKwh,panel,panelCount,panelWatts,duration,offGrid,requiredPvWatts:pvEnergyWh/c.sunHours/c.yieldFactor,pvEnergyWh,rechargeDays,reviewReasons,calculation};
 }

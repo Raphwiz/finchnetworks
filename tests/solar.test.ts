@@ -115,3 +115,15 @@ assert.throws(()=>solarMaterialCalculation(original.calculation,{'solar-rail':1.
 assert.throws(()=>validatePlan({service:'solar',answers,notes:'',quantities:{'solar-rail':'7'}}));
 assert.throws(()=>solarMaterialCalculation(original.calculation,Object.fromEntries(original.calculation.lines.map(line=>[line.id,0]))));
 console.log('PASS: edited quantities survive validation, recalculate catalog prices, remove zero rows, reset, and reject invalid edits.');
+
+const legacyAccessories=structuredClone(prices);
+legacyAccessories.accessories=legacyAccessories.accessories.filter(part=>!['solar-combiner-8way','solar-dc-fuse'].includes(part.id));
+const migratedAccessories=validateSolarCatalog(legacyAccessories);
+assert.equal(migratedAccessories.accessories.find(part=>part.id==='solar-combiner-8way')!.price,null);
+assert.equal(migratedAccessories.accessories.find(part=>part.id==='solar-dc-fuse')!.price,null);
+assert.equal(migratedAccessories.accessories.find(part=>part.id==='solar-rail')!.price,100);
+assert.equal(validateSolarCatalog(migratedAccessories).accessories.length,migratedAccessories.accessories.length);
+const protectionQuote=solarMaterialCalculation(original.calculation,{'solar-combiner-8way':2,'solar-dc-fuse':8});
+assert.equal(protectionQuote.lines.find(line=>line.id==='solar-combiner-8way')!.total,200);
+assert.equal(protectionQuote.lines.find(line=>line.id==='solar-dc-fuse')!.total,800);
+console.log('PASS: combiner and fuse catalog migration preserves prices and supports editable quantities and totals.');

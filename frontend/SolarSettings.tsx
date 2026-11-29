@@ -31,7 +31,9 @@ export default function SolarSettings(){
  {equipment('Lithium batteries',catalog.lithium)}
  {equipment('Tubular batteries',catalog.tubular)}
  {equipment('Solar panels — separate prices for 550 W and 625 W',[catalog.panel,catalog.panel625!])}
- {equipment('Mounting, wiring, protection and installation allowances',catalog.accessories)}
+ {equipment('Combiner boxes and DC fuses � pricing',catalog.accessories.filter(part=>['solar-combiner-8way','solar-dc-fuse'].includes(part.id)))}
+ <p className="helper">Set the price per 8-way combiner box and per PV DC fuse with holder here. Quantities can be edited in the solar estimate. Confirm fuse quantities and ratings against the final string design, and exclude components already included in a combiner box or protection set.</p>
+ {equipment('Mounting, wiring, protection and installation allowances',catalog.accessories.filter(part=>!['solar-combiner-8way','solar-dc-fuse'].includes(part.id)))}
  <p className="helper">Leave prices blank until confirmed. Blank prices are shown as needing a price, and cannot produce a complete estimated total.</p>
  {message&&<p className="notice" role="status">{message}</p>}
  <button className="button yellow" disabled={busy}>{busy?'Saving…':'Save solar equipment and prices'}</button>
