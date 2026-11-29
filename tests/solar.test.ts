@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {defaultSolarCatalog,sizeSolar,validateSolarCatalog} from '../shared/solar';
+import {defaultSolarCatalog,sizeSolar,solarMaterialCalculation,validateSolarCatalog} from '../shared/solar';
 import {planDefinitions,validatePlan} from '../shared/service-plans';
 
 const answers={goal:'Backup during power outages',battery:'Lithium',totalWatts:'1000',dailyHours:'6',backup:'4',headroom:'20'};
@@ -96,3 +96,22 @@ assert.equal(validateSolarCatalog(oldPanels).panel.price,100);
 assert.equal(validateSolarCatalog(oldPanels).panel625!.price,null);
 assert.throws(()=>sizeSolar({...answers,panelWattage:'700 W'},prices));
 console.log('PASS: headroom, inverter and PV capacity, battery capacity/current, tubular strings, off-grid autonomy, prices and legacy plans.');
+
+const original=sizeSolar(answers,prices);
+assert.ok(original.ready);
+const adjustedPlan=validatePlan({service:'solar',answers,notes:'',quantities:{'solar-rail':7,'solar-clamp':0}});
+assert.deepEqual(adjustedPlan.quantities,{'solar-rail':7,'solar-clamp':0});
+const adjusted=solarMaterialCalculation(original.calculation,adjustedPlan.quantities);
+assert.equal(adjusted.lines.find(line=>line.id==='solar-rail')!.quantity,7);
+assert.equal(adjusted.lines.find(line=>line.id==='solar-rail')!.total,700);
+assert.ok(!adjusted.lines.some(line=>line.id==='solar-clamp'));
+assert.equal(adjusted.subtotal,adjusted.lines.reduce((sum,line)=>sum+(line.total??0),0));
+assert.ok(adjusted.note.includes('manually adjusted'));
+assert.notEqual(original.calculation.lines.find(line=>line.id==='solar-rail')!.quantity,7);
+assert.deepEqual(solarMaterialCalculation(original.calculation,{}),original.calculation);
+assert.throws(()=>solarMaterialCalculation(original.calculation,{'fake-material':1}));
+assert.throws(()=>solarMaterialCalculation(original.calculation,{'solar-rail':-1}));
+assert.throws(()=>solarMaterialCalculation(original.calculation,{'solar-rail':1.5}));
+assert.throws(()=>validatePlan({service:'solar',answers,notes:'',quantities:{'solar-rail':'7'}}));
+assert.throws(()=>solarMaterialCalculation(original.calculation,Object.fromEntries(original.calculation.lines.map(line=>[line.id,0]))));
+console.log('PASS: edited quantities survive validation, recalculate catalog prices, remove zero rows, reset, and reject invalid edits.');

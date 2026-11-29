@@ -1,5 +1,18 @@
 import type {Calculation,Line} from './models';
 
+export function solarMaterialCalculation(base:Calculation,quantities:Record<string,number>={}):Calculation{
+ for(const [id,quantity] of Object.entries(quantities)){
+  if(!base.lines.some(line=>line.id===id)||!Number.isInteger(quantity)||quantity<0||quantity>100000)throw new Error('Check material quantities, or reset to the suggested quantities.');
+ }
+ const changed=base.lines.some(line=>quantities[line.id]!==undefined&&quantities[line.id]!==line.quantity);
+ const lines=base.lines.map(line=>{
+  const quantity=quantities[line.id]??line.quantity;
+  return {...line,quantity,total:line.unitPrice===null?null:Math.round(quantity*line.unitPrice*100)/100};
+ }).filter(line=>line.quantity>0);
+ if(!lines.length)throw new Error('Keep at least one material in the estimate.');
+ return {...base,lines,subtotal:Math.round(lines.reduce((sum,line)=>sum+(line.total??0),0)*100)/100,hasUnpriced:lines.some(line=>line.unitPrice===null),note:base.note+(changed?' Material quantities manually adjusted. The calculated system recommendation is unchanged; Finch must verify the revised materials before approving the quotation.':'')};
+}
+
 export type SolarItem={id:string;name:string;unit:string;price:number|null;watts?:number;surgeWatts?:number;kwh?:number;maxAmps?:number;maxSurgeAmps?:number;maxPvWatts?:number;verified?:boolean};
 export type SolarCatalog={revision?:number;headroom:number;sunHours:number;yieldFactor:number;inverterEfficiency:number;lithiumDod:number;tubularDod:number;lithiumRoundTrip?:number;tubularRoundTrip?:number;resourceVerified?:boolean;inverters:SolarItem[];lithium:SolarItem[];tubular:SolarItem[];panel:SolarItem;panel625?:SolarItem;accessories:SolarItem[]};
 const item=(id:string,name:string,unit='unit'):SolarItem=>({id,name,unit,price:null});

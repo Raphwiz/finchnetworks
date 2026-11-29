@@ -6,7 +6,7 @@ import {EstimateProgress,readDraft,saveDraft,useEstimateDraftOwner} from './Esti
 import {planDefinitions,planSummary,validatePlan,type ServicePlan} from '@/shared/service-plans';
 import {api} from './api';
 import {money} from '@/shared/models';
-import type {sizeSolar} from '@/shared/solar';
+import {solarMaterialCalculation,type sizeSolar} from '@/shared/solar';
 
 const definition=planDefinitions.solar;
 export default function SolarPlanner(){
@@ -19,6 +19,8 @@ export default function SolarPlanner(){
  const [sizingError,setSizingError]=useState('');
  const [calculating,setCalculating]=useState(false);
  const [totalMode,setTotalMode]=useState(false);
+ const [quantities,setQuantities]=useState<Record<string,number>>({});
+ const updateAnswers=(next:Record<string,string>)=>{setAnswers(next);setQuantities({});};
  const activeAnswers:Record<string,string>={...answers,totalWatts:totalMode?answers.totalWatts:'',dailyHours:totalMode?answers.dailyHours:''};
  if(totalMode){
   for(const item of [...definition.fields.slice(6,24),...definition.fields.slice(28,30)])activeAnswers[item.key]='';
@@ -28,11 +30,11 @@ export default function SolarPlanner(){
   try{
    const raw=new URLSearchParams(location.search).get('plan');
    const saved=raw?JSON.parse(raw):readDraft(owner,'plan-solar');
-   if(saved){const plan=validatePlan(saved);if(plan.service!=='solar')throw Error();setAnswers(plan.answers);setNotes(plan.notes);setTotalMode(typeof saved.totalMode==='boolean'?saved.totalMode:Number(plan.answers.totalWatts)>0);}
+   if(saved){const plan=validatePlan(saved);if(plan.service!=='solar')throw Error();setAnswers(plan.answers);setQuantities(plan.quantities??{});setNotes(plan.notes);setTotalMode(typeof saved.totalMode==='boolean'?saved.totalMode:Number(plan.answers.totalWatts)>0);}
   }catch{setError('Please check your saved solar requirements.');}
   setReady(true);
  },[owner]);
- useEffect(()=>{if(ready)saveDraft(owner,'plan-solar',{service:'solar',answers,notes:'',totalMode});},[ready,owner,answers,totalMode]);
+ useEffect(()=>{if(ready)saveDraft(owner,'plan-solar',{service:'solar',answers,notes:'',totalMode,quantities});},[ready,owner,answers,totalMode,quantities]);
  useEffect(()=>{
   if(!ready)return;
   let active=true;
@@ -42,22 +44,25 @@ export default function SolarPlanner(){
   },350);
   return()=>{active=false;clearTimeout(timer);};
  },[ready,answers,totalMode]);
- const plan:ServicePlan={service:'solar',answers:activeAnswers,notes};
+ const plan:ServicePlan={service:'solar',answers:activeAnswers,notes,quantities};
+ let materialError='';
+ let materials=sizing?.calculation;
+ if(sizing?.ready)try{materials=solarMaterialCalculation(sizing.calculation,quantities);}catch(error){materialError=error instanceof Error?error.message:'Check quantities.';}
  const field=(item:typeof definition.fields[number])=><label key={item.key}>{item.label}
-  {item.options?<select value={answers[item.key]} onChange={event=>setAnswers({...answers,[item.key]:event.target.value})}>
+  {item.options?<select value={answers[item.key]} onChange={event=>updateAnswers({...answers,[item.key]:event.target.value})}>
    {item.options.map(option=><option key={option}>{option}</option>)}
-  </select>:<input type="number" min={item.key==='headroom'?20:0} max={item.max} step={item.unit==='items'?1:.1} value={answers[item.key]??''} placeholder={item.key==='headroom'?'Minimum 20%':item.key==='pvRun'?'20 m allowance':item.key==='batteryRun'?'2 m allowance':item.key==='acRun'?'15 m allowance':'Leave blank if unsure'} onChange={event=>setAnswers({...answers,[item.key]:event.target.value})}/>}
+  </select>:<input type="number" min={item.key==='headroom'?20:0} max={item.max} step={item.unit==='items'?1:.1} value={answers[item.key]??''} placeholder={item.key==='headroom'?'Minimum 20%':item.key==='pvRun'?'20 m allowance':item.key==='batteryRun'?'2 m allowance':item.key==='acRun'?'15 m allowance':'Leave blank if unsure'} onChange={event=>updateAnswers({...answers,[item.key]:event.target.value})}/>}
  </label>;
  return <Shell><PageHeading label="SOLAR POWER INSTALLATION" title="Plan my solar system" description="Tell us what you want to power and how long you need it to run. Finch Networks Limited will review your requirements and prepare a quotation for your property."/>
  <EstimateProgress step={1}/>
  <form className="panel form" onSubmit={event=>{
-  event.preventDefault();try{const checked=validatePlan(plan);location.assign('/estimate?plan='+encodeURIComponent(JSON.stringify(checked)));}catch{setError('Check your quantities and usage hours.');}
+  event.preventDefault();if(materialError){setError(materialError);return;}try{const checked=validatePlan(plan);location.assign('/estimate?plan='+encodeURIComponent(JSON.stringify(checked)));}catch{setError('Check your quantities and usage hours.');}
  }}>
   <h2>Your property and power needs</h2><div className="form-grid">{definition.fields.slice(0,6).filter(item=>answers.goal!=='Off-grid power'||item.key!=='backup').map(field)}{definition.fields.filter(item=>item.key==='panelWattage').map(field)}</div>
   <div className="form-grid">{definition.fields.slice(24,26).map(field)}</div>
   {answers.goal==='Off-grid power'&&<section className="panel form"><h2>Night-time battery needs</h2><p>Enter the equipment load that runs after sunset and its operating hours. Leave night watts blank to use your full running load. Daily appliance hours must include both daytime and night-time use.</p><div className="form-grid">{definition.fields.filter(item=>['nightWatts','nightHours'].includes(item.key)).map(field)}</div><p className="helper">Batteries cover the entered night use. Panels supply daytime loads and recharge the overnight reserve. The load allowance applies to both.</p></section>}
   {answers.goal!=='Off-grid power'&&<section>{definition.fields.filter(item=>item.key==='rechargeDays').map(field)}<p className="helper">Blank uses one solar day. Choose a longer recovery period for a multi-day backup reserve when appropriate.</p></section>}
-  <details open={totalMode} onToggle={event=>setTotalMode(event.currentTarget.open)}><summary>Enter a total wattage instead of individual appliances</summary><p>Use the combined watts of equipment that may operate at the same time. Close this section to return to individual appliances.</p><fieldset disabled={!totalMode} className="form-grid" style={{border:0,padding:0,margin:0}}>{definition.fields.slice(26,28).map(field)}</fieldset></details>
+  <details open={totalMode} onToggle={event=>{if(event.currentTarget.open!==totalMode){setTotalMode(event.currentTarget.open);setQuantities({});}}}><summary>Enter a total wattage instead of individual appliances</summary><p>Use the combined watts of equipment that may operate at the same time. Close this section to return to individual appliances.</p><fieldset disabled={!totalMode} className="form-grid" style={{border:0,padding:0,margin:0}}>{definition.fields.slice(26,28).map(field)}</fieldset></details>
   {!totalMode&&<>
   <h2>Appliances to power</h2><p className="helper">Use actual running watts and daily operating hours. For fridges and other cycling equipment, use compressor running hours rather than 24 hours continuously, or enter measured daily kWh below. Leave uncertain values blank for Finch to assess.</p>
   {['Lights','TVs','Routers','Fridges','Computers','Pumps'].map((name,index)=><fieldset className="panel" key={name}><legend>{name}</legend><div className="form-grid">{definition.fields.slice(6+index*3,9+index*3).map(field)}</div></fieldset>)}
@@ -84,9 +89,15 @@ export default function SolarPlanner(){
      {sizing.offGrid&&<><div><dt>Night-time energy before allowance</dt><dd>{sizing.nightKwh.toFixed(2)} kWh</dd></div><div><dt>Daytime energy supplied by solar</dt><dd>{sizing.daytimeKwh.toFixed(2)} kWh</dd></div></>}
     </dl>
     <p className="helper">Lithium uses compatible 51.2 V modules. Tubular batteries use strings of four 12 V units. Battery quantities allow for usable capacity and discharge current.</p>
-    {sizing.calculation.lines.map(line=><div className="summary-line" key={line.id}><span>{line.quantity} {line.unit} × {line.name}</span><strong>{line.total===null?'Price to confirm':money(line.total)}</strong></div>)}
-    <div className="total"><span>{sizing.calculation.hasUnpriced?'Priced items subtotal':'Estimated budget total'}</span><strong>{money(sizing.calculation.subtotal)}</strong></div>
-    {sizing.calculation.hasUnpriced&&<p className="notice">Some material prices need Finch confirmation. A complete estimated total appears once all prices are configured.</p>}
+    <div className="quotation-item-actions"><h3>Review material quantities</h3><button type="button" className="button" onClick={()=>setQuantities({})}>Reset to suggested quantities</button></div>
+    <p className="helper">Edit quantities before continuing. Enter 0 to exclude an item. Totals update automatically. Changing your power requirements resets these edits.</p>
+    {!!Object.keys(quantities).length&&<p className="notice">Materials manually adjusted. The sizing above remains the calculated recommendation; Finch must verify the revised materials.</p>}
+    <div style={{overflowX:'auto'}}><table><thead><tr><th>Material</th><th>Quantity</th><th>Unit price</th><th>Total</th></tr></thead><tbody>
+    {sizing.calculation.lines.map(line=>{const quantity=quantities[line.id]??line.quantity;return <tr key={line.id}><td>{line.name}<small style={{display:'block'}}>Suggested: {line.quantity} {line.unit}</small></td><td><input aria-label={'Quantity for '+line.name} type="number" min={0} max={100000} step={1} style={{width:100}} value={quantity} onChange={event=>setQuantities(current=>({...current,[line.id]:Number(event.target.value)}))}/><small>{line.unit}</small></td><td>{line.unitPrice===null?'To confirm':money(line.unitPrice)}</td><td><strong>{quantity===0?'Excluded':line.unitPrice===null?'Price to confirm':money(Math.round(quantity*line.unitPrice*100)/100)}</strong></td></tr>;})}
+    </tbody></table></div>
+    {materialError&&<p className="error" role="alert">{materialError}</p>}
+    <div className="total"><span>{materials?.hasUnpriced?'Priced items subtotal':'Estimated budget total'}</span><strong>{money(materials?.subtotal??0)}</strong></div>
+    {materials?.hasUnpriced&&<p className="notice">Some material prices need Finch confirmation. A complete estimated total appears once all prices are configured.</p>}
     <details><summary>Calculation and verification details</summary>
      <p>Daily energy = sum of watts × quantities × daily operating hours. Battery capacity = stored-load energy × allowance ÷ inverter efficiency ÷ usable depth. Panels = PV energy ÷ peak sun hours ÷ DC derate ÷ panel watts, rounded up once.</p>
      <p>Required PV power before rounding: {(sizing.requiredPvWatts/1000).toFixed(2)} kWp.</p>
@@ -98,6 +109,6 @@ export default function SolarPlanner(){
   <details><summary>Review requirements</summary><p className="preserve">{planSummary(plan)}</p></details>
   <p className="notice">Finch will confirm equipment sizing, startup loads, battery capacity, installation conditions and pricing before approving your quotation.</p>
   {error&&<p className="error" role="alert">{error}</p>}
-  <button className="button yellow">{sizing?.ready?'Continue with this system':'Request help from Finch'}</button>
+  <button className="button yellow" disabled={calculating||!!materialError}>{sizing?.ready?'Continue with this system':'Request help from Finch'}</button>
  </form></Shell>;
 }
