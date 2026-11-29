@@ -5,7 +5,7 @@ import {Shell,PageHeading} from './Shell';
 import {EstimateProgress,readDraft,saveDraft,useEstimateDraftOwner} from './EstimateJourney';
 import {planDefinitions,planSummary,validatePlan,type ServicePlan} from '@/shared/service-plans';
 import {api} from './api';
-import {money} from '@/shared/models';
+import {money,type Line} from '@/shared/models';
 import {solarMaterialCalculation,type sizeSolar} from '@/shared/solar';
 
 const definition=planDefinitions.solar;
@@ -15,10 +15,12 @@ export default function SolarPlanner(){
  const [answers,setAnswers]=useState<Record<string,string>>(()=>Object.fromEntries(definition.fields.map(field=>[field.key,field.options?.[0]??''])));
  const [notes,setNotes]=useState('');
  const [error,setError]=useState('');
- const [sizing,setSizing]=useState<ReturnType<typeof sizeSolar>|null>(null);
+ const [sizing,setSizing]=useState<(ReturnType<typeof sizeSolar>&{availableMaterials?:Line[]})|null>(null);
  const [sizingError,setSizingError]=useState('');
  const [calculating,setCalculating]=useState(false);
  const [totalMode,setTotalMode]=useState(false);
+ const [adding,setAdding]=useState(false);
+ const [selectedMaterial,setSelectedMaterial]=useState('');
  const [quantities,setQuantities]=useState<Record<string,number>>({});
  const updateAnswers=(next:Record<string,string>)=>{setAnswers(next);setQuantities({});};
  const activeAnswers:Record<string,string>={...answers,totalWatts:totalMode?answers.totalWatts:'',dailyHours:totalMode?answers.dailyHours:''};
@@ -47,7 +49,8 @@ export default function SolarPlanner(){
  const plan:ServicePlan={service:'solar',answers:activeAnswers,notes,quantities};
  let materialError='';
  let materials=sizing?.calculation;
- if(sizing?.ready)try{materials=solarMaterialCalculation(sizing.calculation,quantities);}catch(error){materialError=error instanceof Error?error.message:'Check quantities.';}
+ if(sizing?.ready)try{materials=solarMaterialCalculation(sizing.calculation,quantities,sizing.availableMaterials);}catch(error){materialError=error instanceof Error?error.message:'Check quantities.';}
+ const candidates=sizing?.ready?[...sizing.calculation.lines,...(sizing.availableMaterials??[]).filter(part=>!sizing.calculation.lines.some(line=>line.id===part.id))]:[];
  const field=(item:typeof definition.fields[number])=><label key={item.key}>{item.label}
   {item.options?<select value={answers[item.key]} onChange={event=>updateAnswers({...answers,[item.key]:event.target.value})}>
    {item.options.map(option=><option key={option}>{option}</option>)}
@@ -89,11 +92,12 @@ export default function SolarPlanner(){
      {sizing.offGrid&&<><div><dt>Night-time energy before allowance</dt><dd>{sizing.nightKwh.toFixed(2)} kWh</dd></div><div><dt>Daytime energy supplied by solar</dt><dd>{sizing.daytimeKwh.toFixed(2)} kWh</dd></div></>}
     </dl>
     <p className="helper">Lithium uses compatible 51.2 V modules. Tubular batteries use strings of four 12 V units. Battery quantities allow for usable capacity and discharge current.</p>
-    <div className="quotation-item-actions"><h3>Review material quantities</h3><button type="button" className="button" onClick={()=>setQuantities({})}>Reset to suggested quantities</button></div>
-    <p className="helper">Edit quantities before continuing. Enter 0 to exclude an item. Totals update automatically. Changing your power requirements resets these edits.</p>
+    <div className="solar-material-heading"><div><h3>Review materials</h3><p className="helper">Adjust quantities or add and remove equipment before continuing. Totals update automatically.</p></div><div className="solar-material-actions"><button type="button" className="button yellow" onClick={()=>setAdding(!adding)}>Add item</button><button type="button" className="button" onClick={()=>{setQuantities({});setAdding(false);}}>Reset suggestions</button></div></div>
+    {adding&&<div className="solar-material-picker"><label>Choose equipment<select value={selectedMaterial} onChange={event=>setSelectedMaterial(event.target.value)}><option value="">Select an item</option>{candidates.filter(line=>(quantities[line.id]??line.quantity)===0).map(line=><option value={line.id} key={line.id}>{line.name} - {line.unitPrice===null?'Price to confirm':money(line.unitPrice)}</option>)}</select></label><button type="button" className="button yellow" disabled={!selectedMaterial} onClick={()=>{setQuantities(current=>({...current,[selectedMaterial]:1}));setSelectedMaterial('');}}>Add to estimate</button></div>}
+    <p className="helper">Changing power requirements resets material edits. Reset suggestions also removes added items.</p>
     {!!Object.keys(quantities).length&&<p className="notice">Materials manually adjusted. The sizing above remains the calculated recommendation; Finch must verify the revised materials.</p>}
-    <div style={{overflowX:'auto'}}><table><thead><tr><th>Material</th><th>Quantity</th><th>Unit price</th><th>Total</th></tr></thead><tbody>
-    {sizing.calculation.lines.map(line=>{const quantity=quantities[line.id]??line.quantity;return <tr key={line.id}><td>{line.name}<small style={{display:'block'}}>Suggested: {line.quantity} {line.unit}</small></td><td><input aria-label={'Quantity for '+line.name} type="number" min={0} max={100000} step={1} style={{width:100}} value={quantity} onChange={event=>setQuantities(current=>({...current,[line.id]:Number(event.target.value)}))}/><small>{line.unit}</small></td><td>{line.unitPrice===null?'To confirm':money(line.unitPrice)}</td><td><strong>{quantity===0?'Excluded':line.unitPrice===null?'Price to confirm':money(Math.round(quantity*line.unitPrice*100)/100)}</strong></td></tr>;})}
+    <div className="solar-material-scroll"><table className="solar-material-table"><thead><tr><th scope="col">Material</th><th scope="col">Quantity</th><th scope="col">Unit price</th><th scope="col">Total</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead><tbody>
+    {candidates.filter(line=>(quantities[line.id]??line.quantity)>0).map(line=>{const quantity=quantities[line.id]??line.quantity;return <tr key={line.id}><td><strong>{line.name}</strong><small>{line.quantity>0?'Suggested: '+line.quantity+' '+line.unit:'Added to estimate'}</small></td><td><div className="solar-material-quantity"><input aria-label={'Quantity for '+line.name} type="number" min={0} max={100000} step={1} value={quantity} onChange={event=>setQuantities(current=>({...current,[line.id]:Number(event.target.value)}))}/><small>{line.unit}</small></div></td><td className="solar-material-price">{line.unitPrice===null?'To confirm':money(line.unitPrice)}</td><td className="solar-material-price"><strong>{line.unitPrice===null?'Price to confirm':money(Math.round(quantity*line.unitPrice*100)/100)}</strong></td><td><button type="button" className="solar-material-remove" aria-label={'Remove '+line.name} onClick={()=>setQuantities(current=>({...current,[line.id]:0}))}>Remove</button></td></tr>;})}
     </tbody></table></div>
     {materialError&&<p className="error" role="alert">{materialError}</p>}
     <div className="total"><span>{materials?.hasUnpriced?'Priced items subtotal':'Estimated budget total'}</span><strong>{money(materials?.subtotal??0)}</strong></div>

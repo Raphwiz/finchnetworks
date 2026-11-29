@@ -127,3 +127,11 @@ const protectionQuote=solarMaterialCalculation(original.calculation,{'solar-comb
 assert.equal(protectionQuote.lines.find(line=>line.id==='solar-combiner-8way')!.total,200);
 assert.equal(protectionQuote.lines.find(line=>line.id==='solar-dc-fuse')!.total,800);
 console.log('PASS: combiner and fuse catalog migration preserves prices and supports editable quantities and totals.');
+
+const extraMaterial={id:'solar-extra-panel',name:'Additional panel',quantity:0,unit:'panel',unitPrice:150,total:0};
+const withAdded=solarMaterialCalculation(original.calculation,{'solar-extra-panel':3,'solar-rail':0},[extraMaterial]);
+assert.equal(withAdded.lines.find(line=>line.id===extraMaterial.id)!.total,450);
+assert.ok(!withAdded.lines.some(line=>line.id==='solar-rail'));
+assert.deepEqual(solarMaterialCalculation(original.calculation,{},[extraMaterial]),original.calculation);
+assert.throws(()=>solarMaterialCalculation(original.calculation,{'unknown-added':1},[extraMaterial]));
+console.log('PASS: add/remove catalog items, trusted prices, and reset to original suggestions.');

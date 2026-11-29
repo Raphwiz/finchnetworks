@@ -1,11 +1,12 @@
 import type {Calculation,Line} from './models';
 
-export function solarMaterialCalculation(base:Calculation,quantities:Record<string,number>={}):Calculation{
+export function solarMaterialCalculation(base:Calculation,quantities:Record<string,number>={},available:Line[]=[]):Calculation{
+ const candidates=[...base.lines,...available.filter(part=>!base.lines.some(line=>line.id===part.id))];
  for(const [id,quantity] of Object.entries(quantities)){
-  if(!base.lines.some(line=>line.id===id)||!Number.isInteger(quantity)||quantity<0||quantity>100000)throw new Error('Check material quantities, or reset to the suggested quantities.');
+  if(!candidates.some(line=>line.id===id)||!Number.isInteger(quantity)||quantity<0||quantity>100000)throw new Error('Check material quantities, or reset to the suggested quantities.');
  }
- const changed=base.lines.some(line=>quantities[line.id]!==undefined&&quantities[line.id]!==line.quantity);
- const lines=base.lines.map(line=>{
+ const changed=candidates.some(line=>quantities[line.id]!==undefined&&quantities[line.id]!==line.quantity);
+ const lines=candidates.map(line=>{
   const quantity=quantities[line.id]??line.quantity;
   return {...line,quantity,total:line.unitPrice===null?null:Math.round(quantity*line.unitPrice*100)/100};
  }).filter(line=>line.quantity>0);
